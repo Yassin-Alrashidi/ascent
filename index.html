@@ -419,7 +419,7 @@ function updatePlay(dt){
   var dy=d.v*dt;
 
   // player smoothing
-  var k=1-Math.exp(-dt/.038);
+  var k=1-Math.exp(-dt/.005);
   G.px+=(G.pt-G.px)*k;
   G.px=clamp(G.px,G.left+G.pr,G.right-G.pr);
 
