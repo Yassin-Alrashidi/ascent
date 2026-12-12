@@ -35,10 +35,8 @@ body{
 #stage{position:fixed;inset:0;overflow:hidden}
 canvas{display:block;width:100%;height:100%}
 
-#grain{position:absolute;inset:0;pointer-events:none;opacity:.055;mix-blend-mode:screen;background-repeat:repeat;background-size:96px 96px}
 #vignette{position:absolute;inset:0;pointer-events:none;
-  background:radial-gradient(120% 85% at 50% 45%, rgba(0,0,0,0) 42%, rgba(0,0,0,.42) 100%),
-             linear-gradient(to bottom, rgba(0,0,0,.28), rgba(0,0,0,0) 20%, rgba(0,0,0,0) 78%, rgba(0,0,0,.34));}
+  background:radial-gradient(125% 88% at 50% 45%, rgba(0,0,0,0) 44%, rgba(0,0,0,.46) 100%);}
 
 #hud{position:absolute;top:0;left:0;right:0;width:100%;
   display:flex;justify-content:space-between;align-items:flex-start;
@@ -111,7 +109,6 @@ h1.tight{font-size:clamp(46px,13vw,116px)}
 <body>
 <div id="stage">
   <canvas id="c"></canvas>
-  <div id="grain"></div>
   <div id="vignette"></div>
 
   <div id="hud">
@@ -181,11 +178,16 @@ var PAPER='#F2F2F6';
 
 // five stages, ~10 minutes total
 var STAGES=[
-  {name:'THE SHAFT', sub:'one gate at a time',        time:100, wind:0,   slide:0, hunter:0, speed:1.00, gap:1.00},
-  {name:'WIND',      sub:'the shaft pushes back',     time:112, wind:1,   slide:0, hunter:0, speed:1.04, gap:.96},
-  {name:'DRIFT',     sub:'the gates move',            time:118, wind:.45, slide:1, hunter:0, speed:1.08, gap:.92},
-  {name:'THE HUNTER',sub:'something is following you',time:124, wind:.45, slide:1, hunter:1, speed:1.12, gap:.88},
-  {name:'THE SUMMIT',sub:'everything at once',        time:130, wind:1,   slide:1, hunter:1, speed:1.18, gap:.82}
+  {name:'THE SHAFT', sub:'one gate at a time',        time:55, wind:0,   slide:0, hunter:0,
+   v0:.40,v1:.52, g0:.245,g1:.205, i0:.70,i1:.62},
+  {name:'WIND',      sub:'the shaft pushes back',     time:60, wind:1,   slide:0, hunter:0,
+   v0:.48,v1:.58, g0:.215,g1:.185, i0:.66,i1:.59},
+  {name:'DRIFT',     sub:'the gates move',            time:60, wind:.45, slide:1, hunter:0,
+   v0:.55,v1:.64, g0:.195,g1:.170, i0:.62,i1:.56},
+  {name:'THE HUNTER',sub:'something is following you',time:65, wind:.45, slide:1, hunter:1,
+   v0:.60,v1:.70, g0:.180,g1:.155, i0:.59,i1:.53},
+  {name:'THE SUMMIT',sub:'everything at once',        time:70, wind:1,   slide:1, hunter:1,
+   v0:.66,v1:.80, g0:.165,g1:.135, i0:.56,i1:.48}
 ];
 var TOTAL_TIME=STAGES.reduce(function(a,s){return a+s.time},0);
 var LIVES_MAX=3;
@@ -306,17 +308,11 @@ var Sound={
 // ---------------------------------------------------------------- canvas
 var cvs=$('c'), ctx=cvs.getContext('2d',{alpha:false});
 
-function makeGrain(){
-  var n=document.createElement('canvas'); n.width=n.height=96;
-  var c=n.getContext('2d'), img=c.createImageData(96,96);
-  for(var i=0;i<img.data.length;i+=4){ var v=Math.random()*255|0; img.data[i]=img.data[i+1]=img.data[i+2]=v; img.data[i+3]=255; }
-  c.putImageData(img,0,0);
-  $('grain').style.backgroundImage='url('+n.toDataURL()+')';
-}
 
 function layout(){
   var vw=window.innerWidth, vh=window.innerHeight;
-  G.dpr=Math.min(window.devicePixelRatio||1,2);
+  var cap = window.innerWidth>520 ? 1.5 : 1.25;
+  G.dpr=Math.min(window.devicePixelRatio||1,cap);
   cvs.width=Math.round(vw*G.dpr); cvs.height=Math.round(vh*G.dpr);
   cvs.style.width=vw+'px'; cvs.style.height=vh+'px';
   G.W=vw; G.H=vh;
@@ -328,8 +324,9 @@ function layout(){
   G.px=clamp(G.px||vw/2,G.left+G.pr,G.right-G.pr);
   G.pt=clamp(G.pt||vw/2,G.left+G.pr,G.right-G.pr);
   buildDust(); buildStreaks(); buildWind();
-  glow=null;
+  glow=null; bgGrad=null; scrimGrad=null;
 }
+var bgGrad=null, scrimGrad=null;
 function buildDust(){
   G.dust=[];
   var n=Math.round(clamp(G.W*G.H/26000,26,64));
@@ -358,14 +355,23 @@ function progress(){
   return clamp((done+G.stageT)/TOTAL_TIME,0,1);
 }
 function stageCfg(){ return STAGES[Math.min(G.stage,STAGES.length-1)]; }
-function diffFor(p){
+// most of a stage's difficulty lands in its first third, then it creeps
+function stageK(){
+  if(G.endless) return 1+Math.min(.45,G.stageT/220);
   var st=stageCfg();
-  var v=lerp(G.H*.33,G.H*.68,Math.pow(Math.min(p,1.6),0.9))*st.speed;
-  var g=lerp(G.colW*.30,G.colW*.145,Math.pow(Math.min(p,1.6),1.15))*st.gap;
+  var p=clamp(G.stageT/st.time,0,1);
+  return clamp(Math.pow(Math.min(1,p/.30),.62)*.85 + p*.15, 0, 1);
+}
+function diffFor(){
+  var st=stageCfg(), k=stageK();
+  var v=lerp(G.H*st.v0,G.H*st.v1,k);
+  var g=lerp(G.colW*st.g0,G.colW*st.g1,k);
+  if(k>1){ v=Math.min(v,G.H*.92); g=Math.max(g,G.colW*.115); }
   return {v:v,g:g};
 }
-function intervalFor(p){
-  return lerp(.72,.50,Math.pow(Math.min(p,1),.9));
+function intervalFor(){
+  var st=stageCfg(), k=stageK();
+  return Math.max(.42, lerp(st.i0,st.i1,k));
 }
 
 // ---------------------------------------------------------------- run flow
@@ -378,12 +384,12 @@ function resetRun(){
   G.stage=0; G.stageT=0; G.lives=LIVES_MAX; G.invuln=0;
   G.summitDone=false; G.endless=false;
   G.px=G.pt=G.W/2;
-  var d=diffFor(0); G.speed=d.v; G.gapW=d.g;
+  var d=diffFor(); G.speed=d.v; G.gapW=d.g;
 }
 function spawnBar(){
-  var d=diffFor(progress());
+  var d=diffFor();
   var w=d.g, half=w/2;
-  var spacing=d.v*intervalFor(progress());
+  var spacing=d.v*intervalFor();
   var y=-G.bh;
   for(var i=0;i<G.bars.length;i++){ if(G.bars[i].y-spacing<y) y=G.bars[i].y-spacing; }
   if(G.bars.length===0) y=-G.bh;
@@ -429,7 +435,7 @@ function advanceStage(){
   if(G.lives<LIVES_MAX) G.lives++;
   G.spawnT=Math.max(G.spawnT,1.0);
   G.hunters=[];
-  G.huntT=6;
+  G.huntT=3;
   updateHud();
   showBanner(G.stage);
   Sound.stage();
@@ -498,7 +504,7 @@ function updatePlay(dt){
   G.runT+=dt; G.stageT+=dt;
   var p=progress();
   var st=stageCfg();
-  var d=diffFor(p);
+  var d=diffFor();
   G.speed=d.v;
 
   if(!G.endless && G.stageT>st.time){ advanceStage(); if(G.mode!=='play') return; }
@@ -523,7 +529,7 @@ function updatePlay(dt){
 
   // spawn
   G.spawnT-=dt;
-  if(G.spawnT<=0){ spawnBar(); G.spawnT+=intervalFor(p); }
+  if(G.spawnT<=0){ spawnBar(); G.spawnT+=intervalFor(); }
 
   // bars
   var dy=d.v*dt;
@@ -552,7 +558,9 @@ function updatePlay(dt){
       G.pulse=1;
     }
   }
-  G.bars=G.bars.filter(function(b){return !b.dead && b.y<G.H+G.bh*2});
+  var bn=0;
+  for(var bi2=0;bi2<G.bars.length;bi2++){ var bb=G.bars[bi2]; if(!bb.dead&&bb.y<G.H+G.bh*2) G.bars[bn++]=bb; }
+  G.bars.length=bn;
 
   // hunters
   if(st.hunter&&!G.endless) G.huntT-=dt;
@@ -572,7 +580,9 @@ function updatePlay(dt){
       H.dead=true; hitBy('hunter',H); if(G.mode!=='play') return;
     }
   }
-  G.hunters=G.hunters.filter(function(x){return !x.dead && x.y<G.H+40});
+  var hn=0;
+  for(var hi2=0;hi2<G.hunters.length;hi2++){ var hh=G.hunters[hi2]; if(!hh.dead&&hh.y<G.H+40) G.hunters[hn++]=hh; }
+  G.hunters.length=hn;
 
   // altitude in metres, 1000 per stage
   var stageIdx=Math.min(G.stage,STAGES.length-1);
@@ -589,7 +599,9 @@ function spawnHunter(){
 function updateAttract(dt){
   var sp=G.H*.13;
   for(var i=0;i<G.bars.length;i++) G.bars[i].y+=sp*dt;
-  G.bars=G.bars.filter(function(b){return !b.dead && b.y<G.H+G.bh*2});
+  var bn=0;
+  for(var bi2=0;bi2<G.bars.length;bi2++){ var bb=G.bars[bi2]; if(!bb.dead&&bb.y<G.H+G.bh*2) G.bars[bn++]=bb; }
+  G.bars.length=bn;
   G.spawnT-=dt;
   if(G.spawnT<=0){ spawnBar(); G.spawnT+=1.5; }
   G.px=G.W/2+Math.sin(performance.now()/1400)*G.colW*.22;
@@ -630,9 +642,11 @@ function draw(){
 
   ctx.fillStyle='#05060A'; ctx.fillRect(-30,-30,W+60,H+60);
 
-  var g=ctx.createLinearGradient(0,0,0,H);
-  g.addColorStop(0,'#0A0C12'); g.addColorStop(.55,'#07080D'); g.addColorStop(1,'#04050A');
-  ctx.fillStyle=g; ctx.fillRect(G.left,0,G.colW,H);
+  if(!bgGrad){
+    bgGrad=ctx.createLinearGradient(0,0,0,H);
+    bgGrad.addColorStop(0,'#0A0C12'); bgGrad.addColorStop(.55,'#07080D'); bgGrad.addColorStop(1,'#04050A');
+  }
+  ctx.fillStyle=bgGrad; ctx.fillRect(G.left,0,G.colW,H);
   ctx.fillStyle='rgba(233,233,238,.07)';
   ctx.fillRect(G.left,0,1,H); ctx.fillRect(G.right-1,0,1,H);
 
@@ -670,11 +684,8 @@ function draw(){
     var y=b.y, gl=b.c-b.w/2, gr=b.c+b.w/2;
     if(y>H+G.bh||y<-G.bh*3) continue;
     if(G.speed>0&&G.mode!=='menu'){
-      var sm=clamp(G.speed/G.H*.06,0,1)*26;
-      var sg=ctx.createLinearGradient(0,y-sm,0,y);
-      sg.addColorStop(0,'rgba(233,233,238,0)');
-      sg.addColorStop(1,'rgba(233,233,238,'+(0.05+sm*.0018)+')');
-      ctx.fillStyle=sg;
+      var sm=clamp(G.speed/G.H*.06,0,1)*22;
+      ctx.fillStyle='rgba(233,233,238,'+(0.035+sm*.0014)+')';
       ctx.fillRect(G.left,y-sm,gl-G.left,sm);
       ctx.fillRect(gr,y-sm,G.right-gr,sm);
     }
@@ -774,9 +785,12 @@ function draw(){
   }
 
   // top scrim
-  var sc=ctx.createLinearGradient(0,0,0,Math.min(110,H*.16));
-  sc.addColorStop(0,'rgba(5,6,10,.96)'); sc.addColorStop(.55,'rgba(5,6,10,.72)'); sc.addColorStop(1,'rgba(5,6,10,0)');
-  ctx.fillStyle=sc; ctx.fillRect(G.left,0,G.colW,Math.min(110,H*.16));
+  if(!scrimGrad){
+    var sh=Math.min(110,H*.16);
+    scrimGrad=ctx.createLinearGradient(0,0,0,sh);
+    scrimGrad.addColorStop(0,'rgba(5,6,10,.96)'); scrimGrad.addColorStop(.55,'rgba(5,6,10,.72)'); scrimGrad.addColorStop(1,'rgba(5,6,10,0)');
+  }
+  ctx.fillStyle=scrimGrad; ctx.fillRect(G.left,0,G.colW,Math.min(110,H*.16));
 
   if(G.flash>0){
     ctx.fillStyle='rgba(233,233,238,'+(G.flash*.5)+')';
@@ -864,7 +878,6 @@ if('serviceWorker' in navigator){
     navigator.serviceWorker.register('sw.js').catch(function(){});
   });
 }
-makeGrain();
 layout();
 resetRun();
 G.mode='menu';
